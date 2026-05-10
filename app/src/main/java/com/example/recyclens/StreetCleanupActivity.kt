@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -16,22 +17,28 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import java.util.Locale
+import com.example.recyclens.data.WasteCatalog
+import com.example.recyclens.data.db.AppDatabase
+import com.example.recyclens.data.db.GameDbContract
+import com.example.recyclens.data.db.GameDatabase
 import kotlin.random.Random
 
-class StreetCleanupActivity : AppCompatActivity() {
+class StreetCleanupActivity : AppCompatActivity(), BottomBar.LanguageAware, BottomBar.SoundAware {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile
+    private var isActivityInForeground = false
 
     private lateinit var rootLayout: ViewGroup
     private var floodView: View? = null
+    private lateinit var feedbackBanner: RecyclensFeedbackBanner
+    private lateinit var styledDialog: RecyclensDialog
 
     private lateinit var gameArea: FrameLayout
     private lateinit var btnStart: TextView
+    private lateinit var titleStreet: TextView
     private lateinit var tvLevel: TextView
     private lateinit var bioBin: View
     private lateinit var nonBioBin: View
@@ -46,8 +53,11 @@ class StreetCleanupActivity : AppCompatActivity() {
     private var secondsLeft = 0
     private var correctCount = 0
     private var wrongCount = 0
+    private var roundStartTriggered = false
 
-    private val dbName = "recyclensdb.db"
+    private val startRoundFallback = Runnable {
+        beginRoundIfNeeded()
+    }
 
     private data class WasteItem(
         val resName: String,
@@ -67,11 +77,17 @@ class StreetCleanupActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LanguagePrefs.applyLocale(this)
         setContentView(R.layout.street_cleanup)
 
+        feedbackBanner = RecyclensFeedbackBanner(this)
+        styledDialog = RecyclensDialog(this)
+
         rootLayout = findViewById(android.R.id.content)
+        rootLayout.setBackgroundResource(R.drawable.trash_sorting_game_background)
         gameArea = findViewById(R.id.gameAreaStreet)
         btnStart = findViewById(R.id.btnStartStreet)
+        titleStreet = findViewById(R.id.titleStreet)
         tvLevel = findViewById(R.id.tvLevel)
         bioBin = findViewById(R.id.binGreenStreet)
         nonBioBin = findViewById(R.id.binBlueStreet)
@@ -89,32 +105,31 @@ class StreetCleanupActivity : AppCompatActivity() {
         lpTimer.topMargin = dp(12)
         lpTimer.marginEnd = dp(12)
         gameArea.addView(tvTimer, lpTimer)
-        tvTimer.text = "Time: 00"
+        tvTimer.text = getString(R.string.label_time_zero)
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.US
-                tts?.setSpeechRate(1.0f)
-                tts?.setPitch(1.0f)
+                updateTtsLanguage()
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         MusicManager.pause()
                     }
                     override fun onDone(utteranceId: String?) {
                         runOnUiThread {
+                            if (!isActivityInForeground || isFinishing || isDestroyed) return@runOnUiThread
                             MusicManager.start(this@StreetCleanupActivity, "street_cleanup_music")
                             if (utteranceId == "STREET_START_GAME") {
-                                gameArea.post {
-                                    createFeedbackCircle()
-                                    populateTrash()
-                                    startTimer()
-                                }
+                                beginRoundIfNeeded()
                             }
                         }
                     }
                     override fun onError(utteranceId: String?) {
                         runOnUiThread {
+                            if (!isActivityInForeground || isFinishing || isDestroyed) return@runOnUiThread
                             MusicManager.start(this@StreetCleanupActivity, "street_cleanup_music")
+                            if (utteranceId == "STREET_START_GAME") {
+                                beginRoundIfNeeded()
+                            }
                         }
                     }
                 })
@@ -134,29 +149,28 @@ class StreetCleanupActivity : AppCompatActivity() {
         }
 
         level = intent.getIntExtra("extra_level", 1)
-        tvLevel.text = when (level) {
-            1 -> "Easy"
-            2 -> "Medium"
-            3 -> "Hard"
-            else -> "Easy"
-        }
+        applyLevelBadgeText()
+        refreshLocalizedTexts()
 
+        AppDatabase.getInstance(applicationContext)
         levelConfig = loadLevelConfig(level)
         allItems = loadItemsFromDb()
 
-        btnStart.text = "Start"
+        btnStart.text = getString(R.string.start_button)
         btnStart.setOnClickListener {
             val gameRunning = (timer != null) || (remainingItems > 0)
             if (gameRunning) {
-                AlertDialog.Builder(this)
-                    .setTitle("Restart game?")
-                    .setMessage("Do you want to reset the trash and the timer and start again?")
-                    .setPositiveButton("Yes") { _, _ ->
+                styledDialog.show(
+                    title = getString(R.string.dialog_restart_game_title),
+                    message = getString(R.string.dialog_restart_game_message),
+                    positiveText = getString(R.string.action_yes),
+                    negativeText = getString(R.string.action_no),
+                    tone = RecyclensDialog.Tone.INFO,
+                    onPositive = {
                         stopTts()
                         startNewGame()
                     }
-                    .setNegativeButton("No", null)
-                    .show()
+                )
             } else {
                 stopTts()
                 startNewGame()
@@ -164,31 +178,99 @@ class StreetCleanupActivity : AppCompatActivity() {
         }
 
         setupBottomBar(BottomBar.Tab.PLAY)
+        RecyclensEntryAnimator.play(this)
+    }
+
+    override fun onLanguageChanged() {
+        refreshLocalizedTexts()
+    }
+
+    override fun onSoundChanged(ttsEnabled: Boolean) {
+        if (!ttsEnabled) {
+            stopTts()
+            // If we were waiting for TTS to finish, start the game immediately
+            gameArea.removeCallbacks(startRoundFallback)
+            beginRoundIfNeeded()
+        }
+    }
+
+    private fun refreshLocalizedTexts() {
+        titleStreet.text = getString(R.string.game_street_cleanup)
+        applyLevelBadgeText()
+
+        btnStart.text = if ((timer != null) || (remainingItems > 0)) {
+            getString(R.string.status_time_running)
+        } else {
+            getString(R.string.start_button)
+        }
+
+        tvTimer.text = if (timer != null) {
+            getString(R.string.time_format, secondsLeft)
+        } else {
+            getString(R.string.label_time_zero)
+        }
+
+        if (ttsReady) {
+            updateTtsLanguage()
+        }
+    }
+
+    private fun updateTtsLanguage() {
+        val engine = tts ?: return
+        TtsLanguageHelper.apply(engine, LanguagePrefs.isEnglish(this))
+    }
+
+    private fun applyLevelBadgeText() {
+        when (level) {
+            1 -> {
+                tvLevel.text = getString(R.string.label_easy)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_easy)
+            }
+            2 -> {
+                tvLevel.text = getString(R.string.label_medium)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_medium)
+            }
+            3 -> {
+                tvLevel.text = getString(R.string.label_hard)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_hard)
+            }
+            else -> {
+                tvLevel.text = getString(R.string.label_easy)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_easy)
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityInForeground = true
         MusicManager.start(this, "street_cleanup_music")
     }
 
     override fun onPause() {
+        isActivityInForeground = false
         super.onPause()
+        gameArea.removeCallbacks(startRoundFallback)
         MusicManager.pause()
         stopTts()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        BackgroundDriftHelper.detach(this)
+        gameArea.removeCallbacks(startRoundFallback)
         stopTts()
         tts?.shutdown()
         tts = null
         timer?.cancel()
         timer = null
+        feedbackBanner.release()
     }
 
-    private fun speak(text: String, utteranceId: String) {
-        if (!ttsReady) return
+    private fun speak(text: String, utteranceId: String): Boolean {
+        if (!ttsReady || !TTSPrefs.isEnabled(this)) return false
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        return true
     }
 
     private fun stopTts() {
@@ -200,16 +282,16 @@ class StreetCleanupActivity : AppCompatActivity() {
     private fun loadItemsFromDb(): List<WasteItem> {
         val map = LinkedHashMap<String, WasteItem>()
         try {
-            val db = openOrCreateDatabase(dbName, MODE_PRIVATE, null)
+            val db = GameDatabase.open(this)
             val sql = """
-                SELECT wm.image_path, wc.name
+                SELECT wm.image_path, wc.name_en AS category_name_en
                 FROM waste_material wm
                 JOIN waste_category wc ON wm.category_id = wc.category_id
                 WHERE wm.image_path IS NOT NULL AND wm.image_path <> ''
             """.trimIndent()
             val c = db.rawQuery(sql, null)
-            val pathIdx = c.getColumnIndex("image_path")
-            val nameIdx = c.getColumnIndex("name")
+            val pathIdx = c.getColumnIndexOrThrow("image_path")
+            val nameIdx = c.getColumnIndexOrThrow("category_name_en")
             while (c.moveToNext()) {
                 val path = c.getString(pathIdx) ?: continue
                 if (map.containsKey(path)) continue
@@ -222,7 +304,8 @@ class StreetCleanupActivity : AppCompatActivity() {
             }
             c.close()
             db.close()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("StreetCleanupActivity", "loadItemsFromDb failed", e)
         }
 
         if (map.isNotEmpty()) return map.values.toList()
@@ -242,27 +325,22 @@ class StreetCleanupActivity : AppCompatActivity() {
     }
 
     private fun loadLevelConfig(level: Int): LevelConfig? {
-        val levelName = when (level) {
-            1 -> "Easy"
-            2 -> "Medium"
-            3 -> "Hard"
-            else -> "Easy"
-        }
+        val levelName = levelNameForDb(level)
         var streetIcon = "street_cleanup"
         var trashCount = 0
         var timerSeconds = 0
         var gameId: Int? = null
         try {
-            val db = openOrCreateDatabase(dbName, MODE_PRIVATE, null)
+            val db = GameDatabase.open(this)
             val offset = (level - 1).coerceAtLeast(0)
             val c = db.rawQuery(
                 "SELECT street_icon, trash_count, timer FROM street_cleanup_game ORDER BY rowid LIMIT 1 OFFSET ?",
                 arrayOf(offset.toString())
             )
             if (c.moveToFirst()) {
-                val streetIdx = c.getColumnIndex("street_icon")
-                val countIdx = c.getColumnIndex("trash_count")
-                val timerIdx = c.getColumnIndex("timer")
+                val streetIdx = c.getColumnIndexOrThrow("street_icon")
+                val countIdx = c.getColumnIndexOrThrow("trash_count")
+                val timerIdx = c.getColumnIndexOrThrow("timer")
                 streetIcon = c.getString(streetIdx) ?: "street_cleanup"
                 trashCount = c.getInt(countIdx)
                 timerSeconds = c.getInt(timerIdx)
@@ -271,14 +349,15 @@ class StreetCleanupActivity : AppCompatActivity() {
 
             val g = db.rawQuery(
                 "SELECT game_id FROM game WHERE game_title=? AND game_level=? LIMIT 1",
-                arrayOf("Street Cleanup", levelName)
+                arrayOf(GameDbContract.GAME_TITLE_STREET_CLEANUP, levelName)
             )
             if (g.moveToFirst()) {
                 gameId = g.getInt(0)
             }
             g.close()
             db.close()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("StreetCleanupActivity", "loadLevelConfig failed", e)
         }
 
         if (trashCount <= 0) {
@@ -303,9 +382,11 @@ class StreetCleanupActivity : AppCompatActivity() {
     private fun startNewGame() {
         timer?.cancel()
         timer = null
+        gameArea.removeCallbacks(startRoundFallback)
+        roundStartTriggered = false
         gameArea.removeAllViews()
         gameArea.addView(tvTimer)
-        tvTimer.text = "Time: 00"
+        tvTimer.text = getString(R.string.label_time_zero)
         remainingItems = 0
         totalItems = 0
         totalSeconds = 0
@@ -314,10 +395,35 @@ class StreetCleanupActivity : AppCompatActivity() {
         wrongCount = 0
         floodView?.let { rootLayout.removeView(it) }
         floodView = null
-        btnStart.text = "Time running..."
+        rootLayout.setBackgroundResource(R.drawable.trash_sorting_game_background)
+        btnStart.text = getString(R.string.status_time_running)
 
-        val intro = "Street cleanup game started. Drag each trash item into the correct bin. Biodegradable trash goes into the green bin, and non biodegradable trash goes into the blue bin. Clean the street before the time runs out."
-        speak(intro, "STREET_START_GAME")
+        val intro = getString(R.string.street_intro)
+        val ttsWillPlay = ttsReady && TTSPrefs.isEnabled(this)
+        if (ttsWillPlay) {
+            val spoke = speak(intro, "STREET_START_GAME")
+            if (spoke) {
+                // Fallback timeout in case TTS fails - allows up to 20 seconds for TTS to finish
+                gameArea.postDelayed(startRoundFallback, 20000L)
+            } else {
+                // TTS disabled after we checked, start immediately
+                beginRoundIfNeeded()
+            }
+        } else {
+            beginRoundIfNeeded()
+        }
+    }
+
+    private fun beginRoundIfNeeded() {
+        if (roundStartTriggered) return
+        if (!isActivityInForeground || isFinishing || isDestroyed) return
+        roundStartTriggered = true
+        gameArea.removeCallbacks(startRoundFallback)
+        gameArea.post {
+            createFeedbackCircle()
+            populateTrash()
+            startTimer()
+        }
     }
 
     private fun createFeedbackCircle() {
@@ -360,6 +466,14 @@ class StreetCleanupActivity : AppCompatActivity() {
 
         remainingItems = selected.size
         totalItems = remainingItems
+        
+        // Guard: ensure we have items to populate
+        if (selected.isEmpty()) {
+            Log.e("StreetCleanupActivity", "No items available to populate trash")
+            btnStart.text = getString(R.string.start_button)
+            feedbackBanner.show(getString(R.string.scanner_voice_unavailable), RecyclensFeedbackBanner.Style.ERROR)
+            return
+        }
 
         val areaWidth = if (gameArea.width > 0) gameArea.width else gameArea.measuredWidth
         val areaHeight = if (gameArea.height > 0) gameArea.height else gameArea.measuredHeight
@@ -394,7 +508,7 @@ class StreetCleanupActivity : AppCompatActivity() {
             gameArea.addView(iv, lp)
             attachDragListener(iv)
         }
-        btnStart.text = "Time running..."
+        btnStart.text = getString(R.string.status_time_running)
     }
 
     private fun startTimer() {
@@ -411,18 +525,19 @@ class StreetCleanupActivity : AppCompatActivity() {
         }
         totalSeconds = seconds
         secondsLeft = seconds
+        tvTimer.text = getString(R.string.time_format, seconds)
         timer = object : CountDownTimer(seconds * 1000L, 1000L) {
             override fun onTick(millisUntilFinished: Long) {
                 val s = (millisUntilFinished / 1000).toInt()
                 secondsLeft = s
-                tvTimer.text = String.format("Time: %02d", s)
+                tvTimer.text = getString(R.string.time_format, s)
             }
 
             override fun onFinish() {
                 secondsLeft = 0
                 if (remainingItems <= 0) return
-                tvTimer.text = "Time: 00"
-                btnStart.text = "Start"
+                tvTimer.text = getString(R.string.label_time_zero)
+                btnStart.text = getString(R.string.start_button)
                 showFloodAnimation {
                     showFailDialog()
                 }
@@ -435,18 +550,28 @@ class StreetCleanupActivity : AppCompatActivity() {
         var dY = 0f
         var startX = 0f
         var startY = 0f
+        val gameAreaLocation = IntArray(2)
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    gameArea.getLocationOnScreen(gameAreaLocation)
+                    val touchX = event.rawX - gameAreaLocation[0]
+                    val touchY = event.rawY - gameAreaLocation[1]
                     startX = v.x
                     startY = v.y
-                    dX = v.x - event.rawX
-                    dY = v.y - event.rawY
+                    dX = v.x - touchX
+                    dY = v.y - touchY
+                    v.bringToFront()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    v.x = event.rawX + dX
-                    v.y = event.rawY + dY
+                    val touchX = event.rawX - gameAreaLocation[0]
+                    val touchY = event.rawY - gameAreaLocation[1]
+                    val maxX = (gameArea.width - v.width).toFloat().coerceAtLeast(0f)
+                    val bottomOverflow = dp(180).toFloat()
+                    val maxY = (gameArea.height + bottomOverflow - v.height).coerceAtLeast(0f)
+                    v.x = (touchX + dX).coerceIn(0f, maxX)
+                    v.y = (touchY + dY).coerceIn(0f, maxY)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -470,11 +595,7 @@ class StreetCleanupActivity : AppCompatActivity() {
         if (!droppedOnBio && !droppedOnNonBio) {
             val name = getTrashDisplayName(item)
             view.animate().x(startX).y(startY).setDuration(200).start()
-            Toast.makeText(
-                this,
-                "Drag $name into the correct bin.",
-                Toast.LENGTH_SHORT
-            ).show()
+            feedbackBanner.show(getString(R.string.street_correct_bin, name), RecyclensFeedbackBanner.Style.INFO)
             return
         }
 
@@ -490,11 +611,7 @@ class StreetCleanupActivity : AppCompatActivity() {
             wrongCount++
             val name = getTrashDisplayName(item)
             val correctBin = getCorrectBinText(item)
-            Toast.makeText(
-                this,
-                "$name should go to the $correctBin.",
-                Toast.LENGTH_SHORT
-            ).show()
+            feedbackBanner.show(getString(R.string.street_should_go_bin, name, correctBin), RecyclensFeedbackBanner.Style.WARNING)
         }
 
         if (remainingItems <= 0) {
@@ -506,13 +623,13 @@ class StreetCleanupActivity : AppCompatActivity() {
 
     private fun evaluateFinalScore() {
         if (totalItems <= 0) {
-            btnStart.text = "Start"
+            btnStart.text = getString(R.string.start_button)
             showSuccessDialog()
             return
         }
 
         val accuracy = correctCount.toFloat() / totalItems.toFloat()
-        btnStart.text = "Start"
+        btnStart.text = getString(R.string.start_button)
 
         if (accuracy < 0.5f) {
             showFloodAnimation {
@@ -524,6 +641,7 @@ class StreetCleanupActivity : AppCompatActivity() {
     }
 
     private fun showFloodAnimation(onEnd: (() -> Unit)? = null) {
+        rootLayout.setBackgroundResource(R.drawable.street_cleanup_game_flood)
         if (floodView == null) {
             floodView = View(this).apply {
                 setBackgroundColor(Color.parseColor("#8800B0FF"))
@@ -553,7 +671,7 @@ class StreetCleanupActivity : AppCompatActivity() {
 
     private fun saveGameResultToDb(totalScore: Int, correct: Int, wrong: Int) {
         try {
-            val db = openOrCreateDatabase(dbName, MODE_PRIVATE, null)
+            val db = GameDatabase.open(this)
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS game_result(
@@ -573,12 +691,6 @@ class StreetCleanupActivity : AppCompatActivity() {
             }
             db.insert("game_result", null, values)
 
-            val levelName = when (level) {
-                1 -> "Easy"
-                2 -> "Medium"
-                3 -> "Hard"
-                else -> "Easy"
-            }
             val upd = ContentValues().apply {
                 put("current_score", correct)
             }
@@ -586,23 +698,24 @@ class StreetCleanupActivity : AppCompatActivity() {
                 "game",
                 upd,
                 "game_title=? AND game_level=?",
-                arrayOf("Street Cleanup", levelName)
+                arrayOf(GameDbContract.GAME_TITLE_STREET_CLEANUP, levelNameForDb(level))
             )
 
             db.close()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("StreetCleanupActivity", "saveGameResultToDb failed", e)
         }
     }
 
     private fun showSuccessDialog() {
         val levelName = when (level) {
-            1 -> "Easy"
-            2 -> "Medium"
-            3 -> "Hard"
-            else -> "Easy"
+            1 -> getString(R.string.label_easy)
+            2 -> getString(R.string.label_medium)
+            3 -> getString(R.string.label_hard)
+            else -> getString(R.string.label_easy)
         }
-        val scoreText = "Correct: $correctCount  |  Wrong: $wrongCount"
-        val timeText = "Time left: $secondsLeft second(s)"
+        val scoreText = getString(R.string.score_result_format, correctCount, wrongCount)
+        val timeText = getString(R.string.time_left_format, secondsLeft)
 
         saveGameResultToDb(
             totalScore = correctCount,
@@ -610,29 +723,39 @@ class StreetCleanupActivity : AppCompatActivity() {
             wrong = wrongCount
         )
 
-        val speakText = "Good work! You finished the $levelName level with $correctCount correct and $wrongCount wrong. You had $secondsLeft seconds left."
+        val speakText = trf(
+            R.string.street_result_success_speech,
+            levelName,
+            correctCount,
+            wrongCount,
+            secondsLeft
+        )
         speak(speakText, "STREET_RESULT_SUCCESS")
-        btnStart.text = "Start"
+        btnStart.text = getString(R.string.start_button)
 
-        AlertDialog.Builder(this)
-            .setTitle("Level complete!")
-            .setMessage("You finished the $levelName level!\n\n$scoreText\n$timeText")
-            .setCancelable(false)
-            .setPositiveButton("Play again") { _, _ ->
+        styledDialog.show(
+            title = getString(R.string.dialog_level_complete),
+            message = getString(R.string.dialog_level_complete_message_with_level, levelName, scoreText, timeText),
+            positiveText = getString(R.string.action_play_again),
+            negativeText = getString(R.string.action_back),
+            tone = RecyclensDialog.Tone.SUCCESS,
+            onPositive = {
                 stopTts()
                 startNewGame()
-            }
-            .setNegativeButton("Back") { _, _ ->
+            },
+            onNegative = {
                 stopTts()
                 finish()
             }
-            .show()
+        )
     }
 
     private fun showFailDialog() {
-        val scoreText = "Correct: $correctCount  |  Wrong: $wrongCount"
+        rootLayout.setBackgroundResource(R.drawable.street_cleanup_game_flood)
+
+        val scoreText = getString(R.string.score_result_format, correctCount, wrongCount)
         val timeUsed = totalSeconds - secondsLeft
-        val timeText = "Time used: $timeUsed second(s)"
+        val timeText = getString(R.string.time_used_format, timeUsed)
 
         saveGameResultToDb(
             totalScore = correctCount,
@@ -640,31 +763,36 @@ class StreetCleanupActivity : AppCompatActivity() {
             wrong = wrongCount + remainingItems
         )
 
-        val speakText = "Oh no. Time is up. You got $correctCount correct and $wrongCount wrong. Try again and clean everything before the time runs out."
+        val speakText = trf(
+            R.string.street_result_fail_time_speech,
+            correctCount,
+            wrongCount
+        )
         speak(speakText, "STREET_RESULT_FAIL_TIME")
-        btnStart.text = "Start"
+        btnStart.text = getString(R.string.start_button)
 
-        AlertDialog.Builder(this)
-            .setTitle("Oh no!")
-            .setMessage(
-                "The drains got blocked and the street flooded because some trash was left.\n\n" +
-                        "$scoreText\n$timeText\n\nTry again and clean everything before the time runs out!"
-            )
-            .setCancelable(false)
-            .setPositiveButton("Try again") { _, _ ->
+        styledDialog.show(
+            title = getString(R.string.dialog_time_up),
+            message = getString(R.string.dialog_time_up_message, scoreText, timeText),
+            positiveText = getString(R.string.action_try_again),
+            negativeText = getString(R.string.action_back),
+            tone = RecyclensDialog.Tone.ERROR,
+            onPositive = {
                 stopTts()
                 startNewGame()
-            }
-            .setNegativeButton("Back") { _, _ ->
+            },
+            onNegative = {
                 stopTts()
                 finish()
             }
-            .show()
+        )
     }
 
     private fun showLowScoreDialog() {
-        val scoreText = "Correct: $correctCount  |  Wrong: $wrongCount"
-        val itemsText = "You sorted all $totalItems items."
+        rootLayout.setBackgroundResource(R.drawable.street_cleanup_game_flood)
+
+        val scoreText = getString(R.string.score_result_format, correctCount, wrongCount)
+        val itemsText = getString(R.string.street_sorted_all_items, totalItems)
 
         saveGameResultToDb(
             totalScore = correctCount,
@@ -672,93 +800,89 @@ class StreetCleanupActivity : AppCompatActivity() {
             wrong = wrongCount
         )
 
-        val speakText = "You sorted all $totalItems items, but some went into the wrong bin. You got $correctCount correct and $wrongCount wrong. Try again to improve your score."
+        val speakText = trf(
+            R.string.street_result_fail_low_speech,
+            totalItems,
+            correctCount,
+            wrongCount
+        )
         speak(speakText, "STREET_RESULT_FAIL_LOW")
-        btnStart.text = "Start"
+        btnStart.text = getString(R.string.start_button)
 
-        AlertDialog.Builder(this)
-            .setTitle("Oh no!")
-            .setMessage(
-                "Some trash went into the wrong bin, so the drains still got blocked and the street flooded.\n\n" +
-                        "$scoreText\n$itemsText"
-            )
-            .setCancelable(false)
-            .setPositiveButton("Try again") { _, _ ->
+        styledDialog.show(
+            title = getString(R.string.dialog_level_fail_title),
+            message = getString(R.string.dialog_low_score_message, scoreText, itemsText),
+            positiveText = getString(R.string.action_try_again),
+            negativeText = getString(R.string.action_back),
+            tone = RecyclensDialog.Tone.WARNING,
+            onPositive = {
                 stopTts()
                 startNewGame()
-            }
-            .setNegativeButton("Back") { _, _ ->
+            },
+            onNegative = {
                 stopTts()
                 finish()
             }
-            .show()
+        )
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun getTrashDisplayName(item: WasteItem): String {
-        return when (item.resName) {
-            "ic_trash_banana" -> "Banana Peel"
-            "ic_trash_fruit" -> "Fruit"
-            "ic_trash_leaf" -> "Leaf"
-            "ic_trash_grass" -> "Grass"
-            "ic_trash_paper" -> "Paper"
-            "ic_trash_tissue" -> "Tissue"
-            "ic_trash_plastic_cup" -> "Plastic Cup"
-            "ic_trash_bottle" -> "Plastic Bottle"
-            "ic_trash_wrapper" -> "Candy Wrapper"
-            "ic_trash_styro" -> "Styrofoam Box"
-            else -> "This trash"
-        }
+        return WasteCatalog.localizedLabelForResName(this, item.resName)
+            ?: getString(R.string.item_this_trash)
     }
 
     private fun getCorrectBinText(item: WasteItem): String {
         return if (item.isBiodegradable) {
-            "green biodegradable bin"
+            getString(R.string.bin_green_bio)
         } else {
-            "blue non biodegradable bin"
+            getString(R.string.bin_blue_non_bio)
         }
     }
 
     private fun showInstructionDialog(page: Int = 1) {
         val title = if (page == 1) {
-            "Biodegradable"
+            getString(R.string.category_biodegradable)
         } else {
-            "Non-biodegradable"
+            getString(R.string.category_non_biodegradable)
+        }
+        val text = if (page == 1) {
+            getString(R.string.street_game_info_1)
+        } else {
+            getString(R.string.street_game_info_2)
         }
 
-        val builder = AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(createInstructionContent(page))
+        val content = createInstructionContent(page)
 
         if (page == 1) {
-            builder.setPositiveButton("Next (Non-bio)") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-                showInstructionDialog(2)
-            }
-            builder.setNegativeButton("Close") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-            }
+            styledDialog.show(
+                title = title,
+                message = text,
+                positiveText = getString(R.string.action_next_non_bio),
+                negativeText = getString(R.string.action_close),
+                tone = RecyclensDialog.Tone.INFO,
+                contentView = content,
+                onPositive = {
+                    stopTts()
+                    showInstructionDialog(2)
+                },
+                onNegative = { stopTts() }
+            )
         } else {
-            builder.setPositiveButton("Back (Bio)") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-                showInstructionDialog(1)
-            }
-            builder.setNegativeButton("Done") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-            }
-        }
-
-        builder.show()
-
-        val text = if (page == 1) {
-            "Biodegradable items, like food waste, paper, and leaves, should be placed in the green bin so they can decompose properly."
-        } else {
-            "Non biodegradable items, like plastic, bottles, and styrofoam, should be placed in the blue bin so they do not pollute and block the drains."
+            styledDialog.show(
+                title = title,
+                message = text,
+                positiveText = getString(R.string.action_back_bio),
+                negativeText = getString(R.string.action_done),
+                tone = RecyclensDialog.Tone.INFO,
+                contentView = content,
+                onPositive = {
+                    stopTts()
+                    showInstructionDialog(1)
+                },
+                onNegative = { stopTts() }
+            )
         }
         speak(text, if (page == 1) "STREET_INFO_1" else "STREET_INFO_2")
     }
@@ -787,12 +911,9 @@ class StreetCleanupActivity : AppCompatActivity() {
         }
 
         val binLabel = TextView(this).apply {
-            text = if (page == 1) {
-                "Drop these into this green bin"
-            } else {
-                "Drop these into this blue bin"
-            }
+            text = if (page == 1) getString(R.string.street_green_bin_text) else getString(R.string.street_blue_bin_text)
             textSize = 15f
+            setTextColor(Color.parseColor("#4A3B2A"))
             setPadding(dp(12), 0, 0, 0)
         }
 
@@ -801,30 +922,27 @@ class StreetCleanupActivity : AppCompatActivity() {
         layout.addView(headerRow)
 
         val subtitle = TextView(this).apply {
-            text = if (page == 1) {
-                "These items belong to the biodegradable bin:"
-            } else {
-                "These items belong to the non-biodegradable bin:"
-            }
+            text = if (page == 1) getString(R.string.street_bio_items) else getString(R.string.street_nonbio_items)
             textSize = 14f
+            setTextColor(Color.parseColor("#4A3B2A"))
         }
         layout.addView(subtitle)
 
         val items = if (page == 1) {
             listOf(
-                R.drawable.ic_trash_banana to "Banana Peel",
-                R.drawable.ic_trash_fruit to "Fruit",
-                R.drawable.ic_trash_leaf to "Leaf",
-                R.drawable.ic_trash_grass to "Grass",
-                R.drawable.ic_trash_paper to "Paper",
-                R.drawable.ic_trash_tissue to "Tissue"
+                R.drawable.ic_trash_banana to getString(R.string.item_banana_peel),
+                R.drawable.ic_trash_fruit to getString(R.string.item_fruit),
+                R.drawable.ic_trash_leaf to getString(R.string.item_leaf),
+                R.drawable.ic_trash_grass to getString(R.string.item_grass),
+                R.drawable.ic_trash_paper to getString(R.string.item_paper),
+                R.drawable.ic_trash_tissue to getString(R.string.item_tissue)
             )
         } else {
             listOf(
-                R.drawable.ic_trash_plastic_cup to "Plastic Cup",
-                R.drawable.ic_trash_bottle to "Plastic Bottle",
-                R.drawable.ic_trash_wrapper to "Candy Wrapper",
-                R.drawable.ic_trash_styro to "Styrofoam Box"
+                R.drawable.ic_trash_plastic_cup to getString(R.string.item_plastic_cup),
+                R.drawable.ic_trash_bottle to getString(R.string.item_plastic_bottle),
+                R.drawable.ic_trash_wrapper to getString(R.string.item_candy_wrapper),
+                R.drawable.ic_trash_styro to getString(R.string.item_styrofoam_box)
             )
         }
 
@@ -833,6 +951,10 @@ class StreetCleanupActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, dp(8))
                 gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             }
 
             val icon = ImageView(this).apply {
@@ -844,7 +966,13 @@ class StreetCleanupActivity : AppCompatActivity() {
             val text = TextView(this).apply {
                 this.text = label
                 textSize = 14f
+                setTextColor(Color.parseColor("#4A3B2A"))
                 setPadding(dp(12), 0, 0, 0)
+                isSingleLine = false
+                setHorizontallyScrolling(false)
+                maxLines = 4
+                setLineSpacing(0f, 1.1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
             row.addView(icon)
@@ -853,11 +981,18 @@ class StreetCleanupActivity : AppCompatActivity() {
         }
 
         val hint = TextView(this).apply {
-            text = "\nDuring the game, drag each piece of trash into the correct bin before the time runs out."
+            text = "\n${getString(R.string.street_game_intro_footer)}"
             textSize = 13f
+            setTextColor(Color.parseColor("#4A3B2A"))
         }
         layout.addView(hint)
 
         return layout
+    }
+
+    private fun trf(resId: Int, vararg args: Any): String = getString(resId, *args)
+
+    private fun levelNameForDb(level: Int): String {
+        return GameDbContract.levelNameForLevelNumber(level)
     }
 }

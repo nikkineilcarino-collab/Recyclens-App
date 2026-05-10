@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App -->
+    <string name="app_name">RecycLens</string>
+    <string name="app_tagline">Matutong Mag-segregate ng Basura!</string>
+    <string name="start_button">SIMULAN</string>
+
+    <!-- Shared UI -->
+    <string name="action_cancel">Kanselahin</string>
+    <string name="action_close">Isara</string>
+    <string name="action_yes">Oo</string>
+    <string name="action_no">Hindi</string>
+    <string name="action_back">Bumalik</string>
+    <string name="action_play_again">Ulitin</string>
+    <string name="action_try_again">Subukan ulit</string>
+    <string name="action_done">Tapos</string>
+    <string name="action_next_non_bio">Sunod (Di-nabubulok)</string>
+    <string name="action_back_bio">Balik (Nabubulok)</string>
+    <string name="action_start_game">Simulan ang Laro</string>
+    <string name="status_sorting">Nagsa-sort...</string>
+    <string name="status_time_running">Tumatakbo ang oras...</string>
+    <string name="status_play_again">Ulitin</string>
+    <string name="feedback_correct">Tama!</string>
+    <string name="feedback_drop_bin">Ihulog ang basura sa berdeng o asul na basurahan.</string>
+    <string name="feedback_trash_correct_green">Dapat sa berdeng basurahan ang %1$s.</string>
+    <string name="feedback_trash_correct_blue">Dapat sa asul na basurahan ang %1$s.</string>
+    <string name="score_progress_format">Iskor: %1$d / %2$d</string>
+    <string name="score_result_format">Tama: %1$d  |  Mali: %2$d</string>
+    <string name="time_format">Oras: %1$02d</string>
+    <string name="time_left_format">Natitirang oras: %1$d segundo</string>
+    <string name="time_used_format">Nagamit na oras: %1$d segundo</string>
+    <string name="dialog_good_work">Magaling!</string>
+    <string name="dialog_level_complete">Tapos na ang level!</string>
+    <string name="dialog_level_complete_message_with_level">Natapos mo ang %1$s level!\n\n%2$s\n%3$s</string>
+    <string name="dialog_time_up">Ay naku!</string>
+    <string name="dialog_time_up_message">Nabara ang daluyan kaya bumaha dahil may natirang basura.\n\n%1$s\n%2$s\n\nSubukan ulit at linisin ang lahat bago maubos ang oras!</string>
+    <string name="dialog_low_score_message">May ilang basurang napunta sa maling basurahan kaya bumaha pa rin.\n\n%1$s\n%2$s</string>
+    <string name="dialog_level_fail_title">Ay naku!</string>
+    <string name="dialog_level_fail_message">Na-sort mo ang lahat ng %1$d item, pero may napunta sa maling basurahan. May %2$d tama at %3$d mali. Subukan ulit para tumaas ang score mo.</string>
+
+    <!-- Labels -->
+    <string name="label_en">EN</string>
+    <string name="label_tl">FIL</string>
+    <string name="label_easy">Madali</string>
+    <string name="label_medium">Katamtaman</string>
+    <string name="label_hard">Mahirap</string>
+    <string name="label_score">Iskor: 0</string>
+    <string name="label_time_zero">Oras: 00</string>
+    <string name="label_scan_trash">I-scan ang Basura</string>
+    <string name="label_play_games">Maglaro</string>
+    <string name="label_choose_level">Piliin ang\nLevel!</string>
+    <string name="label_choose_level_street">Piliin ang\nLevel!\n(Paglilinis ng Kalsada)</string>
+    <string name="label_choose_level_trash">Piliin ang\nLevel!\n(Paghihiwalay ng Basura)</string>
+    <string name="label_trash_sorting">Pagsasaayos ng Basura</string>
+    <string name="label_street_cleanup">Paglilinis ng Kalsada</string>
+    <string name="label_choose_sample_item">Pumili ng sample item</string>
+
+    <!-- Level descriptions -->
+    <string name="desc_easy">Maglaro at matuto sa sariling bilis!</string>
+    <string name="desc_medium">Bilis-bilisan nang kaunti!</string>
+    <string name="desc_hard">Subukan ang natutunan mo!</string>
+
+    <!-- Bins / categories -->
+    <string name="bin_green_bio">Berdeng Basurahan - Nabubulok</string>
+    <string name="bin_blue_non_bio">Asul na Basurahan - Di-nabubulok</string>
+    <string name="bin_green_bio_cap">Berdeng Basurahan - Nabubulok</string>
+    <string name="bin_blue_non_bio_cap">Asul na Basurahan - Di-nabubulok</string>
+    <string name="category_biodegradable">Nabubulok</string>
+    <string name="category_non_biodegradable">Di-nabubulok</string>
+    <string name="category_di_nabubulok">Di-Nabubulok</string>
+    <string name="category_nabubulok">Nabubulok</string>
+    <string name="category_unknown">Hindi kilalang item</string>
+
+    <!-- Scanner copy -->
+    <string name="scanner_camera_ready">Handa ang Camera</string>
+    <string name="scanner_handa_ang_camera">Handa ang Camera</string>
+    <string name="scanner_scan_a_trash_item">I-scan ang basura</string>
+    <string name="scanner_i_scan_ang_basura">I-scan ang basura</string>
+    <string name="scanner_camera_ready_desc">Itutok ang camera, pumili sa gallery, o gumamit ng sample image.</string>
+    <string name="scanner_try_another_desc">Subukan ang ibang larawan, pumili sa gallery, o gumamit ng sample image.</string>
+    <string name="scanner_taking_picture">Kumukuha ng larawan...</string>
+    <string name="scanner_kumukuha_ng_larawan">Kumukuha ng larawan...</string>
+    <string name="scanner_looking_closely">Sinusuri nang mabuti...</string>
+    <string name="scanner_tinitingnan_mabuti">Tinitingnan ko mabuti...</string>
+    <string name="scanner_analyzing">Sinusuri</string>
+    <string name="scanner_sinusuri">Sinusuri</string>
+    <string name="scanner_checking_waste">Tinitingnan ko kung anong uri ng basura ito.</string>
+    <string name="scanner_opps_try_again">Ay, ulitin natin!</string>
+    <string name="scanner_ay_ulitin">Ay, ulitin natin!</string>
+    <string name="scanner_camera_not_ready">Hindi pa handa ang camera</string>
+    <string name="scanner_unable_capture">Hindi makuha ang larawan</string>
+    <string name="scanner_hindi_makuha">Hindi makuha ang larawan</string>
+    <string name="scanner_could_not_open_image">Hindi mabuksan ang larawan</string>
+    <string name="scanner_hindi_mabuksan">Hindi mabuksan ang larawan</string>
+    <string name="scanner_voice_not_ready">Hindi pa handa ang voice guide.</string>
+    <string name="scanner_scan_first">Mag-scan muna ng basura.</string>
+    <string name="scanner_using_sample">Gumagamit ng sample image...</string>
+    <string name="scanner_gumagamit_sample">Gumagamit ng sample image...</string>
+    <string name="scanner_load_sample_fail">Hindi ma-load ang sample image</string>
+    <string name="scanner_camera_permission_required">Kailangan ng camera permission para mag-scan</string>
+    <string name="scanner_not_sure">Hindi ako sigurado</string>
+    <string name="scanner_hindi_sigurado">Hindi ako sigurado</string>
+    <string name="scanner_throw_blue">Ilagay ito sa Asul na Basurahan.</string>
+    <string name="scanner_throw_green">Ilagay ito sa Berdeng Basurahan.</string>
+    <string name="scanner_itapon_blue">Ilagay ito sa Asul na Basurahan.</string>
+    <string name="scanner_itapon_green">Ilagay ito sa Berdeng Basurahan.</string>
+    <string name="scanner_confidence">Katiyakan: %1$d%%</string>
+    <string name="scanner_voice_play_error">Hindi ma-play ang voice guide.</string>
+    <string name="scanner_voice_unavailable">Hindi available ang voice guide sa device na ito.</string>
+    <string name="scanner_voice_loading">Naglo-load pa ang voice guide. Pindutin muli sandali.</string>
+    <string name="scanner_sample_styrofoam_box">Styro na Baso</string>
+
+    <!-- Picker / dialogs -->
+    <string name="dialog_restart_game_title">Ulitin ang laro?</string>
+    <string name="dialog_restart_game_message">Gusto mo bang i-reset ang basura at timer at magsimula muli?</string>
+    <string name="dialog_level_complete_title">Tapos na ang level!</string>
+    <string name="dialog_level_complete_message">Natapos mo ang %1$s level!\n\n%2$s\n%3$s</string>
+    <string name="dialog_oh_no">Ay naku!</string>
+    <string name="dialog_try_again_short">Subukan ulit</string>
+    <string name="dialog_level_result_message_time">Nabara ang daluyan kaya bumaha dahil may natirang basura.\n\n%1$s\n%2$s\n\nSubukan ulit at linisin ang lahat bago maubos ang oras!</string>
+    <string name="dialog_level_result_message_low">May ilang basurang napunta sa maling basurahan kaya bumaha pa rin.\n\n%1$s\n%2$s</string>
+    <string name="dialog_choose_sample_title">Pumili ng sample item</string>
+    <string name="dialog_sample_image_error">Hindi ma-load ang sample image</string>
+
+    <!-- Game instructions / info -->
+    <string name="street_intro">Nagsimula na ang laro ng paglilinis ng kalsada. I-drag ang bawat basura sa tamang basurahan. Ang nabubulok ay sa Berdeng Basurahan, at ang di-nabubulok ay sa Asul na Basurahan. Linisin ang kalsada bago maubos ang oras.</string>
+    <string name="street_result_success_speech">Magaling! Natapos mo ang %1$s level na may %2$d tama at %3$d mali. May natitira ka pang %4$d segundo.</string>
+    <string name="street_result_fail_time_speech">Ay naku. Ubos na ang oras. May %1$d tama at %2$d mali ka. Subukan ulit at linisin ang lahat bago maubos ang oras.</string>
+    <string name="street_result_fail_low_speech">Na-sort mo ang lahat ng %1$d item, pero may napunta sa maling basurahan. May %2$d tama at %3$d mali ka. Subukan ulit para tumaas ang score mo.</string>
+    <string name="street_sorted_all_items">Na-sort mo ang lahat ng %1$d item.</string>
+    <string name="street_correct_bin">I-drag ang %1$s sa tamang basurahan.</string>
+    <string name="street_should_go_bin">Ang %1$s ay dapat sa %2$s.</string>
+    <string name="street_green_bin_text">Berdeng Basurahan</string>
+    <string name="street_blue_bin_text">Asul na Basurahan</string>
+    <string name="street_bio_items">Ang mga item na ito ay para sa nabubulok na basurahan:</string>
+    <string name="street_nonbio_items">Ang mga item na ito ay para sa di-nabubulok na basurahan:</string>
+    <string name="street_game_info_1">Ang mga nabubulok na bagay tulad ng tirang pagkain, papel, at dahon ay dapat sa Berdeng Basurahan para mabulok nang maayos.</string>
+    <string name="street_game_info_2">Ang mga di-nabubulok na bagay tulad ng plastik, bote, at styrofoam ay dapat sa Asul na Basurahan para hindi makabara at makapagdulot ng polusyon.</string>
+    <string name="street_game_intro_footer">Habang naglalaro, i-drag ang bawat basura sa tamang basurahan bago maubos ang oras.</string>
+    <string name="trash_intro">Nagsimula na ang laro ng paghihiwalay ng basura. I-drag ang bawat basura sa tamang basurahan. Ang nabubulok ay sa Berdeng Basurahan, at ang di-nabubulok ay sa Asul na Basurahan.</string>
+    <string name="trash_result_success_speech">Magaling! Natapos mo ang level na may %1$d tama at %2$d mali.</string>
+    <string name="trash_level_complete_message">Natapos mo ang level!\n\n%1$s</string>
+    <string name="dialog_title_bio_green">Nabubulok - BERDENG BASURAHAN</string>
+    <string name="dialog_title_nonbio_blue">Di-nabubulok - ASUL NA BASURAHAN</string>
+
+    <!-- Games -->
+    <string name="game_trash_sorting">Laro ng Paghihiwalay ng Basura</string>
+    <string name="game_street_cleanup">Laro ng Paglilinis ng Kalsada</string>
+    <string name="game_trash_sorting_short">Paghihiwalay ng Basura</string>
+    <string name="game_street_cleanup_short">Paglilinis ng Kalsada</string>
+
+    <!-- Waste item labels -->
+    <string name="item_banana_peel">Balat ng saging</string>
+    <string name="item_fruit_vegetable_peels">Balat ng prutas at gulay</string>
+    <string name="item_fruit">Prutas</string>
+    <string name="item_leaf">Dahon</string>
+    <string name="item_grass">Damo</string>
+    <string name="item_paper">Papel</string>
+    <string name="item_tissue">Tisyu</string>
+    <string name="item_plastic_bottle">Bote</string>
+    <string name="item_plastic_cup">Plastik na Baso</string>
+    <string name="item_candy_wrapper">Balot ng Kendi</string>
+    <string name="item_styrofoam_box">Styro na Baso</string>
+    <string name="item_can">Lata</string>
+    <string name="item_vegetable">Gulay</string>
+    <string name="item_this_trash">Ang basurang ito</string>
+
+    <!-- Scanner page -->
+    <string name="scanner_header">Pahina ng Scanner</string>
+
+    <!-- A11y -->
+    <string name="cd_camera_preview">Live na camera preview</string>
+    <string name="cd_open_camera">Buksan ang camera</string>
+    <string name="cd_open_gallery">Buksan ang gallery</string>
+    <string name="cd_open_preset_samples">Buksan ang sample items</string>
+    <string name="cd_info_icon">Icon ng impormasyon</string>
+    <string name="cd_bin_icon">Icon ng basurahan</string>
+    <string name="cd_open_games">Buksan ang mga laro</string>
+    <string name="cd_sound_unmuted">Naka-on ang tunog. Pindutin para i-mute.</string>
+    <string name="cd_sound_muted">Naka-off ang tunog. Pindutin para i-unmute.</string>
+    <string name="cd_tts_enabled">Ang text-to-speech ay naka-on. Pindutin para i-disable.</string>
+    <string name="cd_tts_disabled">Ang text-to-speech ay naka-off. Pindutin para i-enable.</string>
+
+    <!-- Info card -->
+    <string name="info_title">Hindi Nabubulok</string>
+    <string name="info_description">Ito ay bote. Ginagamit ito sa paglalagay ng tubig o juice. Ang bote ay sa di-nabubulok na basurahan.</string>
+</resources>

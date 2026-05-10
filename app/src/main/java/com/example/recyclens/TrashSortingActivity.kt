@@ -16,32 +16,37 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import java.util.Locale
+import com.example.recyclens.data.WasteCatalog
+import com.example.recyclens.data.db.AppDatabase
+import com.example.recyclens.data.db.GameDbContract
+import com.example.recyclens.data.db.GameDatabase
 
-class TrashSortingActivity : AppCompatActivity() {
+class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, BottomBar.SoundAware {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile
+    private var isActivityInForeground = false
 
     private lateinit var gameArea: FrameLayout
     private lateinit var btnStart: TextView
+    private lateinit var titleTrash: TextView
     private lateinit var tvLevel: TextView
     private lateinit var binGreen: View
     private lateinit var binBlue: View
     private lateinit var tvScore: TextView
     private lateinit var circleRow: LinearLayout
     private val circleViews = mutableListOf<View>()
-
-    private val dbName = "recyclensdb.db"
+    private lateinit var feedbackBanner: RecyclensFeedbackBanner
+    private lateinit var styledDialog: RecyclensDialog
 
     private data class WasteItem(
         val resName: String,
         val drawableRes: Int,
         val isBiodegradable: Boolean,
-        val label: String
+        val labelEn: String? = null,
+        val labelTl: String? = null
     )
 
     private var allItems: List<WasteItem> = emptyList()
@@ -51,13 +56,23 @@ class TrashSortingActivity : AppCompatActivity() {
     private var selectedLevel = 1
     private var score = 0
     private var wrongCount = 0
+    private var roundStartTriggered = false
+
+    private val startRoundFallback = Runnable {
+        beginRoundIfNeeded()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LanguagePrefs.applyLocale(this)
         setContentView(R.layout.trash_sorting)
+
+        feedbackBanner = RecyclensFeedbackBanner(this)
+        styledDialog = RecyclensDialog(this)
 
         gameArea = findViewById(R.id.gameAreaTrash)
         btnStart = findViewById(R.id.btnStartTrash)
+        titleTrash = findViewById(R.id.titleTrash)
         tvLevel = findViewById(R.id.tvLevel)
         binGreen = findViewById(R.id.binGreen)
         binBlue = findViewById(R.id.binBlue)
@@ -66,26 +81,27 @@ class TrashSortingActivity : AppCompatActivity() {
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.US
-                tts?.setSpeechRate(1.0f)
-                tts?.setPitch(1.0f)
+                updateTtsLanguage()
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         MusicManager.pause()
                     }
                     override fun onDone(utteranceId: String?) {
                         runOnUiThread {
+                            if (!isActivityInForeground || isFinishing || isDestroyed) return@runOnUiThread
                             MusicManager.start(this@TrashSortingActivity, "trash_sorting_music")
                             if (utteranceId == "TRASH_START_GAME") {
-                                gameArea.post {
-                                    showNextItem()
-                                }
+                                beginRoundIfNeeded()
                             }
                         }
                     }
                     override fun onError(utteranceId: String?) {
                         runOnUiThread {
+                            if (!isActivityInForeground || isFinishing || isDestroyed) return@runOnUiThread
                             MusicManager.start(this@TrashSortingActivity, "trash_sorting_music")
+                            if (utteranceId == "TRASH_START_GAME") {
+                                beginRoundIfNeeded()
+                            }
                         }
                     }
                 })
@@ -105,30 +121,29 @@ class TrashSortingActivity : AppCompatActivity() {
         }
 
         selectedLevel = intent.getIntExtra("extra_level", 1)
-        tvLevel.text = when (selectedLevel) {
-            1 -> "Easy"
-            2 -> "Medium"
-            3 -> "Hard"
-            else -> "Easy"
-        }
+        applyLevelBadgeText()
+        refreshLocalizedTexts()
 
+        AppDatabase.getInstance(applicationContext)
         allItems = loadItemsFromDb()
         resetScoreAndCircles(0)
 
-        btnStart.text = "Start"
+        btnStart.text = getString(R.string.start_button)
         btnStart.setOnClickListener {
             val roundRunning =
                 (answeredCount > 0 && answeredCount < totalToSort) || currentQueue.isNotEmpty()
             if (roundRunning) {
-                AlertDialog.Builder(this)
-                    .setTitle("Restart level?")
-                    .setMessage("Do you want to reset the trash and your score and start again?")
-                    .setPositiveButton("Yes") { _, _ ->
+                styledDialog.show(
+                    title = getString(R.string.dialog_restart_game_title),
+                    message = getString(R.string.dialog_restart_game_message),
+                    positiveText = getString(R.string.action_yes),
+                    negativeText = getString(R.string.action_no),
+                    tone = RecyclensDialog.Tone.INFO,
+                    onPositive = {
                         stopTts()
                         startNewRound()
                     }
-                    .setNegativeButton("No", null)
-                    .show()
+                )
             } else {
                 stopTts()
                 startNewRound()
@@ -136,29 +151,93 @@ class TrashSortingActivity : AppCompatActivity() {
         }
 
         setupBottomBar(BottomBar.Tab.PLAY)
+        RecyclensEntryAnimator.play(this)
+    }
+
+    override fun onLanguageChanged() {
+        refreshLocalizedTexts()
+    }
+
+    override fun onSoundChanged(ttsEnabled: Boolean) {
+        if (!ttsEnabled) {
+            stopTts()
+            // If we were waiting for TTS to finish, start the game immediately
+            gameArea.removeCallbacks(startRoundFallback)
+            beginRoundIfNeeded()
+        }
+    }
+
+    private fun refreshLocalizedTexts() {
+        titleTrash.text = getString(R.string.game_trash_sorting)
+        applyLevelBadgeText()
+
+        btnStart.text = when {
+            currentQueue.isNotEmpty() || (answeredCount > 0 && answeredCount < totalToSort) -> getString(R.string.status_sorting)
+            answeredCount >= totalToSort && totalToSort > 0 -> getString(R.string.status_play_again)
+            else -> getString(R.string.start_button)
+        }
+
+        tvScore.text = getString(R.string.score_progress_format, score, totalToSort)
+
+        if (ttsReady) {
+            updateTtsLanguage()
+        }
+    }
+
+    private fun updateTtsLanguage() {
+        val engine = tts ?: return
+        TtsLanguageHelper.apply(engine, LanguagePrefs.isEnglish(this))
+    }
+
+    private fun applyLevelBadgeText() {
+        when (selectedLevel) {
+            1 -> {
+                tvLevel.text = getString(R.string.label_easy)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_easy)
+            }
+            2 -> {
+                tvLevel.text = getString(R.string.label_medium)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_medium)
+            }
+            3 -> {
+                tvLevel.text = getString(R.string.label_hard)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_hard)
+            }
+            else -> {
+                tvLevel.text = getString(R.string.label_easy)
+                tvLevel.setBackgroundResource(R.drawable.level_bg_easy)
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityInForeground = true
         MusicManager.start(this, "trash_sorting_music")
     }
 
     override fun onPause() {
+        isActivityInForeground = false
         super.onPause()
+        gameArea.removeCallbacks(startRoundFallback)
         MusicManager.pause()
         stopTts()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        BackgroundDriftHelper.detach(this)
+        gameArea.removeCallbacks(startRoundFallback)
         stopTts()
         tts?.shutdown()
         tts = null
+        feedbackBanner.release()
     }
 
-    private fun speak(text: String, utteranceId: String) {
-        if (!ttsReady) return
+    private fun speak(text: String, utteranceId: String): Boolean {
+        if (!ttsReady || !TTSPrefs.isEnabled(this)) return false
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        return true
     }
 
     private fun stopTts() {
@@ -170,26 +249,34 @@ class TrashSortingActivity : AppCompatActivity() {
     private fun loadItemsFromDb(): List<WasteItem> {
         val map = LinkedHashMap<String, WasteItem>()
         try {
-            val db = openOrCreateDatabase(dbName, MODE_PRIVATE, null)
+            val db = GameDatabase.open(this)
             val sql = """
-                SELECT wm.image_path, wm.name_en, wc.name
+                SELECT wm.image_path, wm.name_en, wm.name_tl, wc.name_en AS category_name_en
                 FROM waste_material wm
                 JOIN waste_category wc ON wm.category_id = wc.category_id
                 WHERE wm.image_path IS NOT NULL AND wm.image_path <> ''
             """.trimIndent()
             val c = db.rawQuery(sql, null)
-            val imgIdx = c.getColumnIndex("image_path")
-            val nameIdx = c.getColumnIndex("name_en")
-            val catIdx = c.getColumnIndex("name")
+            val imgIdx = c.getColumnIndexOrThrow("image_path")
+            val nameEnIdx = c.getColumnIndexOrThrow("name_en")
+            val nameTlIdx = c.getColumnIndexOrThrow("name_tl")
+            val catIdx = c.getColumnIndexOrThrow("category_name_en")
             while (c.moveToNext()) {
                 val img = c.getString(imgIdx) ?: continue
                 if (map.containsKey(img)) continue
-                val label = c.getString(nameIdx) ?: img
+                val labelEn = c.getString(nameEnIdx) ?: img
+                val labelTl = c.getString(nameTlIdx)
                 val catName = c.getString(catIdx) ?: ""
                 val isBio = catName.equals("Biodegradable", ignoreCase = true)
                 val resId = resources.getIdentifier(img, "drawable", packageName)
                 if (resId != 0) {
-                    map[img] = WasteItem(img, resId, isBio, label)
+                    map[img] = WasteItem(
+                        resName = img,
+                        drawableRes = resId,
+                        isBiodegradable = isBio,
+                        labelEn = labelEn,
+                        labelTl = labelTl
+                    )
                 }
             }
             c.close()
@@ -201,58 +288,61 @@ class TrashSortingActivity : AppCompatActivity() {
         if (map.isNotEmpty()) return map.values.toList()
 
         return listOf(
-            WasteItem("ic_trash_banana", R.drawable.ic_trash_banana, true, "Banana Peel"),
-            WasteItem("ic_trash_fruit", R.drawable.ic_trash_fruit, true, "Fruit"),
-            WasteItem("ic_trash_leaf", R.drawable.ic_trash_leaf, true, "Leaf"),
-            WasteItem("ic_trash_paper", R.drawable.ic_trash_paper, true, "Paper"),
-            WasteItem("ic_trash_tissue", R.drawable.ic_trash_tissue, true, "Tissue"),
-            WasteItem("ic_trash_plastic_cup", R.drawable.ic_trash_plastic_cup, false, "Plastic Cup"),
-            WasteItem("ic_trash_bottle", R.drawable.ic_trash_bottle, false, "Plastic Bottle"),
-            WasteItem("ic_trash_wrapper", R.drawable.ic_trash_wrapper, false, "Candy Wrapper"),
-            WasteItem("ic_trash_styro", R.drawable.ic_trash_styro, false, "Styrofoam Box"),
-            WasteItem("ic_trash_grass", R.drawable.ic_trash_grass, true, "Grass")
+            WasteItem("ic_trash_banana", R.drawable.ic_trash_banana, true),
+            WasteItem("ic_trash_fruit", R.drawable.ic_trash_fruit, true),
+            WasteItem("ic_trash_leaf", R.drawable.ic_trash_leaf, true),
+            WasteItem("ic_trash_paper", R.drawable.ic_trash_paper, true),
+            WasteItem("ic_trash_tissue", R.drawable.ic_trash_tissue, true),
+            WasteItem("ic_trash_plastic_cup", R.drawable.ic_trash_plastic_cup, false),
+            WasteItem("ic_trash_bottle", R.drawable.ic_trash_bottle, false),
+            WasteItem("ic_trash_wrapper", R.drawable.ic_trash_wrapper, false),
+            WasteItem("ic_trash_styro", R.drawable.ic_trash_styro, false),
+            WasteItem("ic_trash_grass", R.drawable.ic_trash_grass, true)
         )
     }
 
     private fun showInstructionDialog(page: Int = 1) {
         val title = if (page == 1) {
-            "Biodegradable – GREEN bin"
+            getString(R.string.dialog_title_bio_green)
         } else {
-            "Non-biodegradable – BLUE bin"
+            getString(R.string.dialog_title_nonbio_blue)
         }
-
-        val builder = AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(createInstructionContent(page))
-
-        if (page == 1) {
-            builder.setPositiveButton("Next (Non-bio)") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-                showInstructionDialog(2)
-            }
-            builder.setNegativeButton("Close") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-            }
-        } else {
-            builder.setPositiveButton("Back (Bio)") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-                showInstructionDialog(1)
-            }
-            builder.setNegativeButton("Done") { dialog, _ ->
-                stopTts()
-                dialog.dismiss()
-            }
-        }
-
-        builder.show()
 
         val text = if (page == 1) {
-            "Biodegradable items, like food waste, paper and leaves, should go in the green bin so they can decompose properly."
+            getString(R.string.street_game_info_1)
         } else {
-            "Non biodegradable items, like plastic, bottles and styrofoam, should go in the blue bin so they do not pollute the environment."
+            getString(R.string.street_game_info_2)
+        }
+        val content = createInstructionContent(page)
+
+        if (page == 1) {
+            styledDialog.show(
+                title = title,
+                message = text,
+                positiveText = getString(R.string.action_next_non_bio),
+                negativeText = getString(R.string.action_close),
+                tone = RecyclensDialog.Tone.INFO,
+                contentView = content,
+                onPositive = {
+                    stopTts()
+                    showInstructionDialog(2)
+                },
+                onNegative = { stopTts() }
+            )
+        } else {
+            styledDialog.show(
+                title = title,
+                message = text,
+                positiveText = getString(R.string.action_back_bio),
+                negativeText = getString(R.string.action_done),
+                tone = RecyclensDialog.Tone.INFO,
+                contentView = content,
+                onPositive = {
+                    stopTts()
+                    showInstructionDialog(1)
+                },
+                onNegative = { stopTts() }
+            )
         }
         speak(text, if (page == 1) "TRASH_INFO_1" else "TRASH_INFO_2")
     }
@@ -281,12 +371,9 @@ class TrashSortingActivity : AppCompatActivity() {
         }
 
         val binLabel = TextView(this).apply {
-            text = if (page == 1) {
-                "Drag these to this green bin"
-            } else {
-                "Drag these to this blue bin"
-            }
+            text = if (page == 1) getString(R.string.street_green_bin_text) else getString(R.string.street_blue_bin_text)
             textSize = 15f
+            setTextColor(Color.parseColor("#4A3B2A"))
             setPadding(dp(12), 0, 0, 0)
         }
 
@@ -295,30 +382,27 @@ class TrashSortingActivity : AppCompatActivity() {
         layout.addView(headerRow)
 
         val subtitle = TextView(this).apply {
-            text = if (page == 1) {
-                "These are biodegradable items:"
-            } else {
-                "These are non-biodegradable items:"
-            }
+            text = if (page == 1) getString(R.string.street_bio_items) else getString(R.string.street_nonbio_items)
             textSize = 14f
+            setTextColor(Color.parseColor("#4A3B2A"))
         }
         layout.addView(subtitle)
 
         val items = if (page == 1) {
             listOf(
-                R.drawable.ic_trash_banana to "Banana Peel",
-                R.drawable.ic_trash_fruit to "Fruit",
-                R.drawable.ic_trash_leaf to "Leaf",
-                R.drawable.ic_trash_grass to "Grass",
-                R.drawable.ic_trash_paper to "Paper",
-                R.drawable.ic_trash_tissue to "Tissue"
+                R.drawable.ic_trash_banana to getString(R.string.item_banana_peel),
+                R.drawable.ic_trash_fruit to getString(R.string.item_fruit),
+                R.drawable.ic_trash_leaf to getString(R.string.item_leaf),
+                R.drawable.ic_trash_grass to getString(R.string.item_grass),
+                R.drawable.ic_trash_paper to getString(R.string.item_paper),
+                R.drawable.ic_trash_tissue to getString(R.string.item_tissue)
             )
         } else {
             listOf(
-                R.drawable.ic_trash_plastic_cup to "Plastic Cup",
-                R.drawable.ic_trash_bottle to "Plastic Bottle",
-                R.drawable.ic_trash_wrapper to "Candy Wrapper",
-                R.drawable.ic_trash_styro to "Styrofoam Box"
+                R.drawable.ic_trash_plastic_cup to getString(R.string.item_plastic_cup),
+                R.drawable.ic_trash_bottle to getString(R.string.item_plastic_bottle),
+                R.drawable.ic_trash_wrapper to getString(R.string.item_candy_wrapper),
+                R.drawable.ic_trash_styro to getString(R.string.item_styrofoam_box)
             )
         }
 
@@ -327,6 +411,10 @@ class TrashSortingActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, dp(8))
                 gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             }
 
             val icon = ImageView(this).apply {
@@ -338,7 +426,11 @@ class TrashSortingActivity : AppCompatActivity() {
             val text = TextView(this).apply {
                 this.text = label
                 textSize = 14f
+                setTextColor(Color.parseColor("#4A3B2A"))
                 setPadding(dp(12), 0, 0, 0)
+                isSingleLine = false
+                setHorizontallyScrolling(false)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
             row.addView(icon)
@@ -347,8 +439,9 @@ class TrashSortingActivity : AppCompatActivity() {
         }
 
         val hint = TextView(this).apply {
-            text = "\nDuring the game, drag each trash item into the correct bin."
+            text = "\n${getString(R.string.street_game_intro_footer)}"
             textSize = 13f
+            setTextColor(Color.parseColor("#4A3B2A"))
         }
         layout.addView(hint)
 
@@ -356,7 +449,9 @@ class TrashSortingActivity : AppCompatActivity() {
     }
 
     private fun startNewRound() {
-        btnStart.text = "Sorting..."
+        btnStart.text = getString(R.string.status_sorting)
+        gameArea.removeCallbacks(startRoundFallback)
+        roundStartTriggered = false
         gameArea.removeAllViews()
         answeredCount = 0
         score = 0
@@ -376,12 +471,39 @@ class TrashSortingActivity : AppCompatActivity() {
 
         resetScoreAndCircles(totalToSort)
 
-        val intro = "Trash sorting game started. Drag each trash item into the correct bin. Biodegradable trash goes in the green bin, and non biodegradable trash goes in the blue bin."
-        speak(intro, "TRASH_START_GAME")
+        val intro = getString(R.string.trash_intro)
+        val ttsWillPlay = ttsReady && TTSPrefs.isEnabled(this)
+        if (ttsWillPlay) {
+            val spoke = speak(intro, "TRASH_START_GAME")
+            if (spoke) {
+                // Fallback timeout in case TTS fails - allows up to 20 seconds for TTS to finish
+                gameArea.postDelayed(startRoundFallback, 20000L)
+            } else {
+                // TTS disabled after we checked, start immediately
+                beginRoundIfNeeded()
+            }
+        } else {
+            beginRoundIfNeeded()
+        }
+    }
+
+    private fun beginRoundIfNeeded() {
+        if (roundStartTriggered) return
+        if (!isActivityInForeground || isFinishing || isDestroyed) return
+        // Guard: ensure queue is actually populated before starting
+        if (currentQueue.isEmpty()) {
+            Log.w("TrashSortingActivity", "Attempted to start round with empty queue")
+            return
+        }
+        roundStartTriggered = true
+        gameArea.removeCallbacks(startRoundFallback)
+        gameArea.post {
+            showNextItem()
+        }
     }
 
     private fun resetScoreAndCircles(count: Int) {
-        tvScore.text = "Score: 0 / $count"
+        tvScore.text = getString(R.string.score_progress_format, 0, count)
         circleRow.removeAllViews()
         circleViews.clear()
 
@@ -412,8 +534,15 @@ class TrashSortingActivity : AppCompatActivity() {
 
     private fun showNextItem() {
         if (currentQueue.isEmpty()) {
-            saveGameResultToDb(totalToSort, score, wrongCount)
-            showSuccessDialog()
+            // Only end game if we've actually started playing items
+            if (answeredCount > 0) {
+                saveGameResultToDb(totalToSort, score, wrongCount)
+                showSuccessDialog()
+            } else {
+                // Queue was empty on first call - this shouldn't happen, but handle it gracefully
+                Log.e("TrashSortingActivity", "Queue was empty on first showNextItem call")
+                btnStart.text = getString(R.string.start_button)
+            }
             return
         }
 
@@ -421,6 +550,7 @@ class TrashSortingActivity : AppCompatActivity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             tag = item
         }
 
@@ -431,11 +561,18 @@ class TrashSortingActivity : AppCompatActivity() {
         }
 
         val labelView = TextView(this).apply {
-            text = item.label
+            text = forceTwoLineLabel(localizedItemLabel(item))
             setTextColor(Color.WHITE)
             textSize = 16f
             gravity = Gravity.CENTER
             setShadowLayer(4f, 0f, 0f, Color.BLACK)
+            isSingleLine = false
+            setHorizontallyScrolling(false)
+            includeFontPadding = true
+            maxLines = 2
+            minLines = 2
+            setLineSpacing(0f, 1.1f)
+            layoutParams = LinearLayout.LayoutParams(dp(140), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
         container.addView(iv)
@@ -445,7 +582,8 @@ class TrashSortingActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            topMargin = dp(8)
         }
 
         gameArea.addView(container, lp)
@@ -454,26 +592,40 @@ class TrashSortingActivity : AppCompatActivity() {
     }
 
     private fun updateProgress() {
-        tvScore.text = "Score: $score / $totalToSort"
+        tvScore.text = getString(R.string.score_progress_format, score, totalToSort)
     }
 
     private fun attachDragListener(view: View) {
         var dX = 0f
         var dY = 0f
+        var startX = 0f
+        var startY = 0f
+        val gameAreaLocation = IntArray(2)
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    dX = v.x - event.rawX
-                    dY = v.y - event.rawY
+                    gameArea.getLocationOnScreen(gameAreaLocation)
+                    val touchX = event.rawX - gameAreaLocation[0]
+                    val touchY = event.rawY - gameAreaLocation[1]
+                    startX = v.x
+                    startY = v.y
+                    dX = v.x - touchX
+                    dY = v.y - touchY
+                    v.bringToFront()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    v.x = event.rawX + dX
-                    v.y = event.rawY + dY
+                    val touchX = event.rawX - gameAreaLocation[0]
+                    val touchY = event.rawY - gameAreaLocation[1]
+                    val maxX = (gameArea.width - v.width).toFloat().coerceAtLeast(0f)
+                    val bottomOverflow = dp(180).toFloat()
+                    val maxY = (gameArea.height + bottomOverflow - v.height).coerceAtLeast(0f)
+                    v.x = (touchX + dX).coerceIn(0f, maxX)
+                    v.y = (touchY + dY).coerceIn(0f, maxY)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    handleDrop(v, event.rawX.toInt(), event.rawY.toInt())
+                    handleDrop(v, event.rawX.toInt(), event.rawY.toInt(), startX, startY)
                     true
                 }
                 else -> false
@@ -481,7 +633,7 @@ class TrashSortingActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleDrop(view: View, dropRawX: Int, dropRawY: Int) {
+    private fun handleDrop(view: View, dropRawX: Int, dropRawY: Int, startX: Float, startY: Float) {
         val item = view.tag as? WasteItem ?: return
 
         val greenRect = Rect()
@@ -493,10 +645,10 @@ class TrashSortingActivity : AppCompatActivity() {
         val droppedOnBlue = blueRect.contains(dropRawX, dropRawY)
 
         if (!droppedOnGreen && !droppedOnBlue) {
-            val msg = "Drop the trash inside the green or blue bin."
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            val msg = getString(R.string.feedback_drop_bin)
+            feedbackBanner.show(msg, RecyclensFeedbackBanner.Style.INFO)
             speak(msg, "TRASH_HINT")
-            view.animate().translationX(0f).translationY(0f).setDuration(200).start()
+            view.animate().x(startX).y(startY).setDuration(200).start()
             return
         }
 
@@ -509,16 +661,16 @@ class TrashSortingActivity : AppCompatActivity() {
         if (isCorrect) {
             score++
             setCircleColor(currentIndex, Color.parseColor("#4CAF50"))
-            Toast.makeText(this, "Correct!", Toast.LENGTH_SHORT).show()
+            feedbackBanner.show(getString(R.string.feedback_correct), RecyclensFeedbackBanner.Style.SUCCESS)
         } else {
             wrongCount++
             setCircleColor(currentIndex, Color.parseColor("#EF5350"))
             val msg = if (item.isBiodegradable) {
-                "${item.label} should go in the green bin."
+                getString(R.string.feedback_trash_correct_green, localizedItemLabel(item))
             } else {
-                "${item.label} should go in the blue bin."
+                getString(R.string.feedback_trash_correct_blue, localizedItemLabel(item))
             }
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            feedbackBanner.show(msg, RecyclensFeedbackBanner.Style.WARNING)
             speak(msg, "TRASH_FEEDBACK")
         }
 
@@ -529,7 +681,7 @@ class TrashSortingActivity : AppCompatActivity() {
 
     private fun saveGameResultToDb(totalScore: Int, correct: Int, wrong: Int) {
         try {
-            val db = openOrCreateDatabase(dbName, MODE_PRIVATE, null)
+            val db = GameDatabase.open(this)
 
             db.execSQL(
                 """
@@ -552,12 +704,7 @@ class TrashSortingActivity : AppCompatActivity() {
             val rowId = db.insert("game_result", null, values)
             Log.d("TrashSortingActivity", "Inserted row into game_result, rowId=$rowId")
 
-            val levelName = when (selectedLevel) {
-                1 -> "Easy"
-                2 -> "Medium"
-                3 -> "Hard"
-                else -> "Easy"
-            }
+            val levelName = GameDbContract.levelNameForLevelNumber(selectedLevel)
             val upd = ContentValues().apply {
                 put("current_score", correct)
             }
@@ -565,7 +712,7 @@ class TrashSortingActivity : AppCompatActivity() {
                 "game",
                 upd,
                 "game_title=? AND game_level=?",
-                arrayOf("Trash Sorting", levelName)
+                arrayOf(GameDbContract.GAME_TITLE_TRASH_SORTING, levelName)
             )
             Log.d("TrashSortingActivity", "Updated game table rows=$updatedRows")
 
@@ -576,28 +723,57 @@ class TrashSortingActivity : AppCompatActivity() {
     }
 
     private fun showSuccessDialog() {
-        val scoreText = "Correct: $score  |  Wrong: $wrongCount"
-        val message = "You finished the level!\n$scoreText"
-        val speakText = "Good work! You finished the level with $score correct and $wrongCount wrong."
+        val scoreText = getString(R.string.score_result_format, score, wrongCount)
+        val message = getString(R.string.trash_level_complete_message, scoreText)
+        val speakText = getString(R.string.trash_result_success_speech, score, wrongCount)
         speak(speakText, "TRASH_RESULT_SUCCESS")
-        btnStart.text = "Play Again"
+        btnStart.text = getString(R.string.status_play_again)
 
-        AlertDialog.Builder(this)
-            .setTitle("Good work!")
-            .setMessage(message)
-            .setCancelable(false)
-            .setPositiveButton("Play again") { _, _ ->
+        styledDialog.show(
+            title = getString(R.string.dialog_good_work),
+            message = message,
+            positiveText = getString(R.string.action_play_again),
+            negativeText = getString(R.string.action_back),
+            tone = RecyclensDialog.Tone.SUCCESS,
+            onPositive = {
                 stopTts()
                 startNewRound()
-            }
-            .setNegativeButton("Back") { _, _ ->
+            },
+            onNegative = {
                 stopTts()
                 finish()
             }
-            .show()
+        )
+    }
+
+    private fun localizedItemLabel(item: WasteItem): String {
+        return WasteCatalog.localizedLabelForResName(this, item.resName)
+            ?: translateArbitraryItemLabel(item.labelEn, item.labelTl)
+    }
+
+    private fun translateArbitraryItemLabel(rawEn: String?, rawTl: String?): String {
+        val spec = rawEn?.let(WasteCatalog::findByDbName)
+            ?: rawTl?.let(WasteCatalog::findByDbName)
+
+        val localized = WasteCatalog.localizedLabel(this, spec)
+        if (!localized.isNullOrBlank()) return localized
+
+        if (LanguagePrefs.isEnglish(this)) {
+            return rawEn ?: rawTl ?: getString(R.string.item_this_trash)
+        }
+
+        rawTl?.takeIf { it.isNotBlank() }?.let { return it }
+        return rawEn ?: getString(R.string.item_this_trash)
     }
 
     private fun dp(value: Int): Int {
         return (value * resources.displayMetrics.density).toInt()
+    }
+
+    private fun forceTwoLineLabel(label: String): String {
+        val clean = label.trim()
+        val firstSpace = clean.indexOf(' ')
+        if (firstSpace <= 0 || firstSpace >= clean.lastIndex) return clean
+        return clean.substring(0, firstSpace) + "\n" + clean.substring(firstSpace + 1)
     }
 }

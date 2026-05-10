@@ -4,6 +4,8 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:background="@drawable/trash_sorting_game_background">
 
     <ImageButton
@@ -18,16 +20,24 @@
 
     <TextView
         android:id="@+id/titleTrash"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:text="Trash Sorting"
+        android:text="@string/label_trash_sorting"
         android:textColor="#1E4D33"
-        android:textSize="22sp"
+        android:textSize="20sp"
         android:textStyle="bold"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="12sp"
+        android:autoSizeMaxTextSize="20sp"
+        android:autoSizeStepGranularity="1sp"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toEndOf="@id/btnBackTrash"
+        app:layout_constraintEnd_toStartOf="@id/btnInfoTrash"
         app:layout_constraintBottom_toBottomOf="@id/btnBackTrash"
-        android:layout_marginStart="8dp"/>
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"/>
 
     <ImageButton
         android:id="@+id/btnInfoTrash"
@@ -44,7 +54,7 @@
         android:id="@+id/tvLevel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Easy"
+        android:text="@string/label_easy"
         android:textColor="#ffffff"
         android:background="@drawable/label_bar_bg"
         android:padding="8dp"
@@ -54,6 +64,32 @@
         android:layout_marginStart="12dp"/>
 
     <!-- Score bar: score text + row of circles -->
+    <ImageView
+        android:id="@+id/binGreen"
+        android:layout_width="90dp"
+        android:layout_height="90dp"
+        android:layout_marginStart="32dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="8dp"
+        android:contentDescription="@string/bin_green_bio"
+        android:src="@drawable/green_bin"
+        app:layout_constraintBottom_toTopOf="@id/btnStartTrash"
+        app:layout_constraintEnd_toStartOf="@id/binBlue"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <ImageView
+        android:id="@+id/binBlue"
+        android:layout_width="90dp"
+        android:layout_height="90dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="32dp"
+        android:layout_marginBottom="8dp"
+        android:contentDescription="@string/bin_blue_non_bio"
+        android:src="@drawable/blue_bin"
+        app:layout_constraintBottom_toTopOf="@id/btnStartTrash"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toEndOf="@id/binGreen" />
+
     <LinearLayout
         android:id="@+id/scoreBar"
         android:layout_width="0dp"
@@ -70,7 +106,7 @@
             android:id="@+id/tvScore"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Score: 0"
+            android:text="@string/label_score"
             android:textColor="@android:color/white"
             android:textSize="16sp"
             android:textStyle="bold"
@@ -89,6 +125,8 @@
         android:id="@+id/gameAreaTrash"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         app:layout_constraintTop_toBottomOf="@id/scoreBar"
         app:layout_constraintBottom_toTopOf="@id/binGreen"
         app:layout_constraintStart_toStartOf="parent"
@@ -96,38 +134,13 @@
         android:layout_margin="12dp"/>
 
     <!-- Bins ABOVE Start Game (green left, blue right) -->
-    <ImageView
-        android:id="@+id/binGreen"
-        android:layout_width="90dp"
-        android:layout_height="90dp"
-        android:src="@drawable/green_bin"
-        android:contentDescription="Green bin - biodegradable"
-        app:layout_constraintBottom_toTopOf="@id/btnStartTrash"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toStartOf="@id/binBlue"
-        android:layout_marginStart="32dp"
-        android:layout_marginEnd="8dp"
-        android:layout_marginBottom="8dp"/>
-
-    <ImageView
-        android:id="@+id/binBlue"
-        android:layout_width="90dp"
-        android:layout_height="90dp"
-        android:src="@drawable/blue_bin"
-        android:contentDescription="Blue bin - non-biodegradable"
-        app:layout_constraintBottom_toTopOf="@id/btnStartTrash"
-        app:layout_constraintStart_toEndOf="@id/binGreen"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="32dp"
-        android:layout_marginBottom="8dp"/>
 
     <!-- Start button BELOW bins -->
     <TextView
         android:id="@+id/btnStartTrash"
         android:layout_width="0dp"
         android:layout_height="56dp"
-        android:text="Start Game"
+        android:text="@string/action_start_game"
         android:textStyle="bold"
         android:gravity="center"
         android:background="@drawable/yellow_button_bg"

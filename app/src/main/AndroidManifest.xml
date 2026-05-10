@@ -17,9 +17,9 @@
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/recyclensmagnifying"
         android:label="@string/app_name"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="@drawable/recyclensmagnifying"
         android:supportsRtl="true"
         android:theme="@style/Theme.RecycLens"
         android:usesCleartextTraffic="false">
@@ -31,19 +31,27 @@
 
         <activity
             android:name=".GameSelectActivity"
+            android:screenOrientation="portrait"
             android:exported="false" />
         <activity
             android:name=".ChooseLevelActivity"
+            android:screenOrientation="portrait"
             android:exported="false" />
         <activity
             android:name=".TrashSortingActivity"
+            android:screenOrientation="portrait"
             android:exported="false" />
         <activity
             android:name=".StreetCleanupActivity"
+            android:screenOrientation="portrait"
             android:exported="false" />
-        <activity android:name=".ScannerActivity" />
+        <activity 
+            android:name=".ScannerActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
         <activity
             android:name=".MainActivity"
+            android:screenOrientation="portrait"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
