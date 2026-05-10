@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -30,6 +31,7 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
     private var isActivityInForeground = false
 
     private lateinit var gameArea: FrameLayout
+    private lateinit var rootLayout: ViewGroup
     private lateinit var btnStart: TextView
     private lateinit var titleTrash: TextView
     private lateinit var tvLevel: TextView
@@ -57,6 +59,7 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
     private var score = 0
     private var wrongCount = 0
     private var roundStartTriggered = false
+    private var floodView: View? = null
 
     private val startRoundFallback = Runnable {
         beginRoundIfNeeded()
@@ -69,6 +72,9 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
 
         feedbackBanner = RecyclensFeedbackBanner(this)
         styledDialog = RecyclensDialog(this)
+
+        rootLayout = findViewById(android.R.id.content)
+        rootLayout.setBackgroundResource(R.drawable.trash_sorting_game_background)
 
         gameArea = findViewById(R.id.gameAreaTrash)
         btnStart = findViewById(R.id.btnStartTrash)
@@ -231,6 +237,9 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
         stopTts()
         tts?.shutdown()
         tts = null
+        floodView?.let { rootLayout.removeView(it) }
+        floodView = null
+        rootLayout.setBackgroundResource(R.drawable.trash_sorting_game_background)
         feedbackBanner.release()
     }
 
@@ -449,6 +458,9 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
     }
 
     private fun startNewRound() {
+        floodView?.let { rootLayout.removeView(it) }
+        floodView = null
+        rootLayout.setBackgroundResource(R.drawable.trash_sorting_game_background)
         btnStart.text = getString(R.string.status_sorting)
         gameArea.removeCallbacks(startRoundFallback)
         roundStartTriggered = false
@@ -536,8 +548,7 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
         if (currentQueue.isEmpty()) {
             // Only end game if we've actually started playing items
             if (answeredCount > 0) {
-                saveGameResultToDb(totalToSort, score, wrongCount)
-                showSuccessDialog()
+                evaluateFinalScore()
             } else {
                 // Queue was empty on first call - this shouldn't happen, but handle it gracefully
                 Log.e("TrashSortingActivity", "Queue was empty on first showNextItem call")
@@ -722,10 +733,84 @@ class TrashSortingActivity : AppCompatActivity(), BottomBar.LanguageAware, Botto
         }
     }
 
+    private fun evaluateFinalScore() {
+        if (totalToSort <= 0) {
+            btnStart.text = getString(R.string.start_button)
+            showSuccessDialog()
+            return
+        }
+
+        val accuracy = score.toFloat() / totalToSort.toFloat()
+        btnStart.text = getString(R.string.status_play_again)
+
+        saveGameResultToDb(totalToSort, score, wrongCount)
+
+        if (accuracy < 0.8f) {
+            showFloodAnimation {
+                showFailDialog()
+            }
+        } else {
+            showSuccessDialog()
+        }
+    }
+
+    private fun showFailDialog() {
+        val message = getString(R.string.dialog_level_fail_message, totalToSort, score, wrongCount)
+        val speakText = message
+        speak(speakText, "TRASH_RESULT_FAIL")
+        btnStart.text = getString(R.string.status_play_again)
+
+        styledDialog.show(
+            title = getString(R.string.dialog_level_fail_title),
+            message = message,
+            positiveText = getString(R.string.action_try_again),
+            negativeText = getString(R.string.action_back),
+            tone = RecyclensDialog.Tone.WARNING,
+            onPositive = {
+                stopTts()
+                startNewRound()
+            },
+            onNegative = {
+                stopTts()
+                finish()
+            }
+        )
+    }
+
+    private fun showFloodAnimation(onEnd: (() -> Unit)? = null) {
+        rootLayout.setBackgroundResource(R.drawable.street_cleanup_game_flood)
+        if (floodView == null) {
+            floodView = View(this).apply {
+                setBackgroundColor(Color.parseColor("#8800B0FF"))
+            }
+            rootLayout.addView(
+                floodView,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        floodView?.post {
+            val h = rootLayout.height.toFloat()
+            floodView?.translationY = h
+            floodView?.alpha = 0f
+            floodView?.animate()
+                ?.translationY(0f)
+                ?.alpha(1f)
+                ?.setDuration(1200)
+                ?.withEndAction {
+                    onEnd?.invoke()
+                }
+                ?.start()
+        }
+    }
+
     private fun showSuccessDialog() {
         val scoreText = getString(R.string.score_result_format, score, wrongCount)
         val message = getString(R.string.trash_level_complete_message, scoreText)
         val speakText = getString(R.string.trash_result_success_speech, score, wrongCount)
+
         speak(speakText, "TRASH_RESULT_SUCCESS")
         btnStart.text = getString(R.string.status_play_again)
 
